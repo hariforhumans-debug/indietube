@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>IndieTube Global | Unlimited Raw Code</title>
+    <script src="https://cdn.jsdelivr.net/npm/webtorrent@latest/webtorrent.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+    <style>
+        :root { --red: #ff0000; --bg: #0f0f0f; --card: #1e1e1e; --text: #fff; --blue: #3ea6ff; }
+        body { background: var(--bg); color: var(--text); font-family: sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        
+        /* Layout & Header */
+        header { height: 56px; padding: 0 20px; display: flex; justify-content: space-between; align-items: center; background: var(--bg); border-bottom: 1px solid #333; position: fixed; width: 100%; z-index: 100; box-sizing: border-box; }
+        .logo { color: var(--red); font-weight: bold; font-size: 22px; cursor: pointer; }
+        .search { width: 400px; background: #121212; border: 1px solid #333; color: white; padding: 8px 15px; border-radius: 40px; outline: none; }
+        
+        .container { display: flex; margin-top: 56px; height: calc(100vh - 56px); }
+        aside { width: 240px; padding: 15px; background: var(--bg); border-right: 1px solid #222; overflow-y: auto; }
+        main { flex: 1; padding: 25px; overflow-y: auto; background: #000; }
+
+        /* Video Grid */
+        .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
+        .v-card { cursor: pointer; background: var(--card); border-radius: 12px; overflow: hidden; transition: 0.2s; border: 1px solid transparent; }
+        .v-card:hover { transform: scale(1.02); border-color: #444; }
+        .v-thumb { width: 100%; aspect-ratio: 16/9; background: linear-gradient(45deg, #222, #333); display: flex; align-items: center; justify-content: center; font-size: 30px; }
+        .v-details { padding: 12px; }
+
+        /* Watch Mode */
+        #watch-mode { display: none; max-width: 1000px; margin: 0 auto; }
+        #video-container { width: 100%; border-radius: 12px; background: #000; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+        video { width: 100% !important; border-radius: 12px; }
+        
+        /* UI Elements */
+        .btn { background: var(--red); color: white; border: none; padding: 8px 18px; border-radius: 20px; cursor: pointer; font-weight: bold; }
+        .chan-tag { color: var(--blue); font-size: 13px; font-weight: bold; }
+        #status { font-size: 12px; color: #888; margin-top: 10px; line-height: 1.4; }
+        #peer-info { font-size: 11px; color: var(--blue); margin-top: 5px; }
+        .loading { animation: flash 1s infinite; }
+        @keyframes flash { 50% { opacity: 0.5; } }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="logo" onclick="location.reload()">INDIE-TUBE</div>
+    <input type="text" class="search" placeholder="Search global p2p feed..." onkeyup="doSearch(this.value)">
+    <div style="display:flex; gap:15px; align-items:center">
+        <button class="btn" onclick="document.getElementById('up').click()">+ UPLOAD ANY SIZE</button>
+        <input type="file" id="up" hidden accept="video/*">
+        <div id="my-chan" class="chan-tag">@Guest</div>
+    </div>
+</header>
+
+<div class="container">
+    <aside>
+        <div style="padding:10px; cursor:pointer" onclick="location.reload()">🏠 Home</div>
+        <div style="padding:10px; cursor:pointer" onclick="alert('Subscriptions Active')">🔔 Subscriptions</div>
+        <div style="padding:10px; cursor:pointer">👤 Your Channel</div>
+        <hr style="border:0.5px solid #222; margin: 15px 0;">
+        <div id="status">Network: Scanning for Peers...</div>
+        <div id="peer-info">Connected Peers: 0</div>
+    </aside>
+
+    <main>
+        <div id="home-feed" class="video-grid"></div>
+
+        <div id="watch-mode">
+            <div id="video-container"></div>
+            <h1 id="playing-title" style="font-size: 22px; margin-top: 15px;">Video</h1>
+            <div style="display:flex; justify-content:space-between; align-items:center">
+                <div>
+                    <span id="playing-chan" class="chan-tag">@Channel</span>
+                    <button class="btn" style="background:white; color:black; margin-left:15px">Subscribe</button>
+                </div>
+                <div style="font-size:20px; cursor:pointer">👍 <span id="like-count">0</span></div>
+            </div>
+            <button class="btn" style="background:#333; margin-top:20px" onclick="location.reload()">Return Home</button>
+        </div>
+    </main>
+</div>
+
+<script>
+    // 1. INITIALIZE GLOBAL DATABASES
+    const gun = Gun(['https://gun-manhattan.herokuapp.com/gun']);
+    const client = new WebTorrent();
+    const vault = gun.get('indietube-ultra-v1');
+
+    // Handle Channel Identity
+    let myName = localStorage.getItem('indie_name') || prompt("Enter Channel Name:") || "User";
+    localStorage.setItem('indie_name', myName);
+    document.getElementById('my-chan').innerText = `@${myName}`;
+
+    // Live Peer Counter
+    setInterval(() => {
+        document.getElementById('peer-info').innerText = `Connected Peers: ${client.numPeers}`;
+    }, 2000);
+
+    // 2. LISTEN FOR GLOBAL UPLOADS (GunDB)
+    vault.map().on((data, id) => {
+        if (!data || !data.magnet) return;
+        if (document.getElementById(id)) return; // Prevent duplicates
+
+        const card = document.createElement('div');
+        card.id = id;
+        card.className = 'v-card';
+        card.onclick = () => watch(data);
+        card.innerHTML = `
+            <div class="v-thumb">🎬</div>
+            <div class="v-details">
+                <b style="display:block; margin-bottom:5px">${data.title}</b>
+                <span class="chan-tag">@${data.channel}</span>
+            </div>
+        `;
+        document.getElementById('home-feed').prepend(card);
+    });
+
+    // 3. UPLOAD (WebTorrent Seeding)
+    document.getElementById('up').onchange = e => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        document.getElementById('status').innerHTML = "<span class='loading'>Seeding to Global Network...</span>";
+        
+        client.seed(file, (torrent) => {
+            const videoEntry = {
+                title: file.name,
+                magnet: torrent.magnetURI,
+                channel: myName,
+                likes: 0
+            };
+            
+            // Push metadata to decentralized DB
+            vault.set(videoEntry);
+            document.getElementById('status').innerHTML = "✅ Live! Keeping this tab open keeps file public.";
+        });
+    };
+
+    // 4. WATCH (Streaming from Peers)
+    function watch(data) {
+        document.getElementById('home-feed').style.display = 'none';
+        document.getElementById('watch-mode').style.display = 'block';
+        document.getElementById('playing-title').innerText = data.title;
+        document.getElementById('playing-chan').innerText = `@${data.channel}`;
+
+        const container = document.getElementById('video-container');
+        container.innerHTML = "<div class='loading' style='text-align:center'><p>Searching for Peers...<br><small>If uploader is offline, video won't load.</small></p></div>";
+
+        // Check if torrent already exists in client
+        const existingTorrent = client.get(data.magnet);
+        
+        if (existingTorrent) {
+            playTorrent(existingTorrent, container);
+        } else {
+            client.add(data.magnet, (torrent) => {
+                playTorrent(torrent, container);
+            });
+        }
+    }
+
+    function playTorrent(torrent, container) {
+        // Find the first video file
+        const file = torrent.files.find(f => 
+            f.name.endsWith('.mp4') || 
+            f.name.endsWith('.webm') || 
+            f.name.endsWith('.mkv')
+        );
+
+        if (file) {
+            container.innerHTML = ""; // Clear loading text
+            file.renderTo(container, {
+                autoplay: true,
+                controls: true,
+                muted: false
+            });
+        } else {
+            container.innerHTML = "<p>Error: No playable video found.</p>";
+        }
+    }
+
+    // 5. SEARCH LOGIC
+    function doSearch(q) {
+        const cards = document.querySelectorAll('.v-card');
+        cards.forEach(c => {
+            const isMatch = c.innerText.toLowerCase().includes(q.toLowerCase());
+            c.style.display = isMatch ? 'block' : 'none';
+        });
+    }
+</script>
+</body>
+</html>
